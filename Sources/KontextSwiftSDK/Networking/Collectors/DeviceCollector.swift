@@ -1,3 +1,4 @@
+import Foundation
 import KontextKit
 
 /// Adapts KontextKit's String-typed device providers into the typed
@@ -57,24 +58,16 @@ enum DeviceCollector {
         )
     }
 
-    /// Returns a `DeviceDTO` including async network info.
-    ///
-    /// Constructs the DTO in one shot rather than mutating a partial
-    /// instance, so every field on `DeviceDTO` can stay `let`. Sequential
-    /// rather than parallel because `NetworkInfoProvider` caches the
-    /// user-agent eval (the only slow leg) — the first call pays the
-    /// WKWebView warmup, every subsequent call is near-instant.
+    /// Returns a `DeviceDTO` including async network info. Waits at most
+    /// `UserAgentLoader.shared`'s timeout for the user agent; without it,
+    /// `network.userAgent` is nil.
     static func collectAsync() async -> DeviceDTO {
-        let net = await NetworkInfoProvider.collect()
-        // KontextKit 0.1.0 removed on-device network-type detection (an
-        // `NWPathMonitor` read that could double-resume and crash the app);
-        // `net.type` is now nil, so we forward no `network.type` — the ad
-        // server doesn't use it for ad selection. `detail` went with it.
-        let networkDTO = NetworkDTO(
-            type: net.type.flatMap(NetworkType.init(rawValue:)),
-            carrier: net.carrier,
-            userAgent: net.userAgent
-        )
+        let userAgent = await UserAgentLoader.shared.load()
+        // KontextKit 0.1.0 removed on-device network-type and carrier
+        // detection (an `NWPathMonitor` read that could double-resume and
+        // crash the app), so only the user agent is sent — the ad server
+        // doesn't use type or carrier for ad selection.
+        let networkDTO = NetworkDTO(type: nil, carrier: nil, userAgent: userAgent)
 
         let base = collect()
         return DeviceDTO(
@@ -85,5 +78,77 @@ enum DeviceCollector {
             audio: base.audio,
             network: networkDTO
         )
+    }
+}
+
+/// Loads the WebKit user agent with a deadline. It comes from a WKWebView
+/// JavaScript evaluation that has no deadline of its own: when WebKit
+/// stalls, a caller awaiting it directly never sends its preload.
+/// Concurrent and later calls share one evaluation, so a stalled WebKit never
+/// gets a second WKWebView; an evaluation that ends without a user agent is
+/// retried on the next call.
+@MainActor
+final class UserAgentLoader {
+
+    static let shared = UserAgentLoader(timeoutNanoseconds: 1_000_000_000) {
+        await NetworkInfoProvider.collect().userAgent
+    }
+
+    private let timeoutNanoseconds: UInt64
+    private let sleep: @Sendable (UInt64) async throws -> Void
+    private let source: @MainActor () async -> String?
+    private var userAgent: String?
+    private var isEvaluating = false
+    private var waiters: [UUID: CheckedContinuation<String?, Never>] = [:]
+
+    init(
+        timeoutNanoseconds: UInt64,
+        sleep: @escaping @Sendable (UInt64) async throws -> Void = { try await Task.sleep(nanoseconds: $0) },
+        source: @escaping @MainActor () async -> String?
+    ) {
+        self.timeoutNanoseconds = timeoutNanoseconds
+        self.sleep = sleep
+        self.source = source
+    }
+
+    /// The user agent, or nil when it isn't ready within the timeout.
+    func load() async -> String? {
+        if let userAgent {
+            return userAgent
+        }
+        startEvaluationIfNeeded()
+        let id = UUID()
+        let timeoutNanoseconds = timeoutNanoseconds
+        let sleep = sleep
+        return await withCheckedContinuation { continuation in
+            waiters[id] = continuation
+            Task { @MainActor [weak self] in
+                try? await sleep(timeoutNanoseconds)
+                self?.resume(id, with: nil)
+            }
+        }
+    }
+
+    private func startEvaluationIfNeeded() {
+        guard !isEvaluating else {
+            return
+        }
+        isEvaluating = true
+        let source = source
+        Task { @MainActor [weak self] in
+            let userAgent = await source()
+            guard let self else {
+                return
+            }
+            isEvaluating = false
+            self.userAgent = userAgent
+            for id in Array(waiters.keys) {
+                resume(id, with: userAgent)
+            }
+        }
+    }
+
+    private func resume(_ id: UUID, with userAgent: String?) {
+        waiters.removeValue(forKey: id)?.resume(returning: userAgent)
     }
 }
