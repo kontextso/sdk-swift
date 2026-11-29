@@ -64,12 +64,14 @@ private func makeStubbedSession() -> URLSession {
     return URLSession(configuration: config)
 }
 
-/// Waits up to `timeoutMs` for `condition` to return true, sampling
-/// every 10ms. The fire-and-forget network leg runs on a detached
-/// Task so there's no await point on the calling side.
-private func waitFor(timeoutMs: Int = 1000, _ condition: () -> Bool) async {
-    let deadline = Date().addingTimeInterval(Double(timeoutMs) / 1000)
-    while Date() < deadline {
+/// Waits for `condition` to return true, sampling every 10ms. The
+/// fire-and-forget network leg runs on a detached Task so there's no
+/// await point on the calling side. The limit is a number of checks, not
+/// a time: a CI runner can stall this process for seconds to minutes, and
+/// the earlier 1 s wall-clock limit ran out during such a stall before
+/// the request had fired.
+private func waitFor(checks: Int = 60_000, _ condition: () -> Bool) async {
+    for _ in 0..<checks {
         if condition() { return }
         try? await Task.sleep(nanoseconds: 10_000_000)
     }
