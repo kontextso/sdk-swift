@@ -521,7 +521,8 @@ public final class Session {
     }
 
     /// Applies an `/init` response to the session — disables on
-    /// `enabled: false`, updates `preloadTimeout`, and propagates the
+    /// `enabled: false`, otherwise starts loading the user agent, updates
+    /// `preloadTimeout`, and propagates the
     /// `reportErrors` / `reportDebug` toggles. Split out of
     /// `fireInit` so tests can drive each branch without a real HTTP
     /// round-trip.
@@ -532,6 +533,11 @@ public final class Session {
             config.onDebugEvent?("Init: disabled", ["reason": "enabled=false"])
             return
         }
+
+        // Started now, so the first preload rarely waits for the user
+        // agent; not at session creation, so a session the server
+        // disables never makes the WKWebView the evaluation needs.
+        dependencies.userAgentLoader.startLoading()
 
         if let timeout = result.preloadTimeout, timeout > 0 {
             preloadTimeout = TimeInterval(timeout)
