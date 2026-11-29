@@ -60,7 +60,8 @@ struct SKANTests {
             omManager: MockOMManager(),
             skAdNetworkManager: skanManager,
             skStoreProductManager: MockSKStoreProductManagerForSKAN(),
-            skOverlayManager: MockSKOverlayManagerForSKAN()
+            skOverlayManager: MockSKOverlayManagerForSKAN(),
+            userAgentLoader: UserAgentLoader(timeoutNanoseconds: 0) { nil }
         )
     }
 

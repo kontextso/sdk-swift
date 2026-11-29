@@ -1,4 +1,3 @@
-import Foundation
 import KontextKit
 
 /// Adapts KontextKit's String-typed device providers into the typed
@@ -58,9 +57,9 @@ enum DeviceCollector {
         )
     }
 
-    /// Returns a `DeviceDTO` including async network info. Waits at most
-    /// `UserAgentLoader.shared`'s timeout for the user agent; without it,
-    /// `network.userAgent` is nil.
+    /// Returns a `DeviceDTO` including async network info. Waits for the
+    /// user agent only until `UserAgentLoader.shared`'s deadline; without
+    /// it, `network.userAgent` is nil.
     static func collectAsync() async -> DeviceDTO {
         let userAgent = await UserAgentLoader.shared.load()
         // KontextKit 0.1.0 removed on-device network-type and carrier
@@ -84,9 +83,10 @@ enum DeviceCollector {
 /// Loads the WebKit user agent with a deadline. It comes from a WKWebView
 /// JavaScript evaluation that has no deadline of its own: when WebKit
 /// stalls, a caller awaiting it directly never sends its preload.
-/// Concurrent and later calls share one evaluation, so a stalled WebKit never
-/// gets a second WKWebView; an evaluation that ends without a user agent is
-/// retried on the next call.
+/// All calls share one evaluation and its one deadline, so a stalled WebKit
+/// never gets a second WKWebView and only the calls before the deadline
+/// wait; later ones go without a user agent at once. An evaluation that
+/// ends without a user agent is retried on the next call.
 @MainActor
 final class UserAgentLoader {
 
@@ -99,7 +99,11 @@ final class UserAgentLoader {
     private let source: @MainActor () async -> String?
     private var userAgent: String?
     private var isEvaluating = false
-    private var waiters: [UUID: CheckedContinuation<String?, Never>] = [:]
+    private var deadlinePassed = false
+    /// Tells the running evaluation's deadline from one an earlier
+    /// evaluation left behind.
+    private var evaluationCount = 0
+    private var waiters: [CheckedContinuation<String?, Never>] = []
 
     init(
         timeoutNanoseconds: UInt64,
@@ -111,44 +115,63 @@ final class UserAgentLoader {
         self.source = source
     }
 
-    /// The user agent, or nil when it isn't ready within the timeout.
+    /// Starts the evaluation unless one is running or the user agent is
+    /// known. `/init` calls it so the first preload rarely waits.
+    func startLoading() {
+        guard userAgent == nil, !isEvaluating else {
+            return
+        }
+        isEvaluating = true
+        deadlinePassed = false
+        evaluationCount += 1
+        let evaluation = evaluationCount
+        let timeoutNanoseconds = timeoutNanoseconds
+        let sleep = sleep
+        let source = source
+        // The deadline task is created first, so that its clock starts
+        // before the evaluation sets up its WKWebView on the main thread.
+        Task { @MainActor [weak self] in
+            try? await sleep(timeoutNanoseconds)
+            self?.passDeadline(of: evaluation)
+        }
+        Task { @MainActor [weak self] in
+            let userAgent = await source()
+            self?.finishEvaluation(with: userAgent)
+        }
+    }
+
+    /// The user agent, or nil when the evaluation hasn't delivered it by
+    /// its deadline.
     func load() async -> String? {
         if let userAgent {
             return userAgent
         }
-        startEvaluationIfNeeded()
-        let id = UUID()
-        let timeoutNanoseconds = timeoutNanoseconds
-        let sleep = sleep
-        return await withCheckedContinuation { continuation in
-            waiters[id] = continuation
-            Task { @MainActor [weak self] in
-                try? await sleep(timeoutNanoseconds)
-                self?.resume(id, with: nil)
-            }
+        startLoading()
+        if deadlinePassed {
+            return nil
         }
+        return await withCheckedContinuation { waiters.append($0) }
     }
 
-    private func startEvaluationIfNeeded() {
-        guard !isEvaluating else {
+    private func passDeadline(of evaluation: Int) {
+        guard isEvaluating, evaluation == evaluationCount else {
             return
         }
-        isEvaluating = true
-        let source = source
-        Task { @MainActor [weak self] in
-            let userAgent = await source()
-            guard let self else {
-                return
-            }
-            isEvaluating = false
-            self.userAgent = userAgent
-            for id in Array(waiters.keys) {
-                resume(id, with: userAgent)
-            }
-        }
+        deadlinePassed = true
+        resumeWaiters(with: nil)
     }
 
-    private func resume(_ id: UUID, with userAgent: String?) {
-        waiters.removeValue(forKey: id)?.resume(returning: userAgent)
+    private func finishEvaluation(with userAgent: String?) {
+        isEvaluating = false
+        self.userAgent = userAgent
+        resumeWaiters(with: userAgent)
+    }
+
+    private func resumeWaiters(with userAgent: String?) {
+        let waiting = waiters
+        waiters = []
+        for continuation in waiting {
+            continuation.resume(returning: userAgent)
+        }
     }
 }

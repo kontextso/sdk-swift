@@ -632,3 +632,52 @@ struct SessionTests {
         #expect(session.preloadParams(trackOnly: true).isDisabled == true)
     }
 }
+
+// MARK: - User agent loading
+
+extension SessionTests {
+
+    /// A session whose user agent loader records every evaluation it starts.
+    private func makeSession(userAgentEvaluations: TestCollector<Void>) -> Session {
+        let production = DependencyContainer.default()
+        let dependencies = DependencyContainer(
+            omManager: production.omManager,
+            skAdNetworkManager: production.skAdNetworkManager,
+            skStoreProductManager: production.skStoreProductManager,
+            skOverlayManager: production.skOverlayManager,
+            userAgentLoader: UserAgentLoader(timeoutNanoseconds: 0) {
+                userAgentEvaluations.append(())
+                return nil
+            }
+        )
+        return Session(config: makeConfig(), dependencies: dependencies)
+    }
+
+    @Test func applyInitResultStartsLoadingTheUserAgentWhenEnabled() async throws {
+        // The user agent is evaluated ahead of the first preload, so that
+        // preload rarely has to wait for WebKit.
+        let evaluations = TestCollector<Void>()
+        let session = makeSession(userAgentEvaluations: evaluations)
+
+        session.applyInitResult(try decodeInitResponse(#"{"enabled": true}"#))
+        var waitedMs = 0
+        while evaluations.isEmpty, waitedMs < 2000 {
+            try await Task.sleep(nanoseconds: 1_000_000)
+            waitedMs += 1
+        }
+
+        #expect(evaluations.count == 1)
+    }
+
+    @Test func applyInitResultDoesNotLoadTheUserAgentWhenDisabled() async throws {
+        // A session the server switched off sends no preload, so it must
+        // not start WebKit for a user agent nobody will use.
+        let evaluations = TestCollector<Void>()
+        let session = makeSession(userAgentEvaluations: evaluations)
+
+        session.applyInitResult(try decodeInitResponse(#"{"enabled": false}"#))
+        try await Task.sleep(nanoseconds: 50_000_000)
+
+        #expect(evaluations.isEmpty)
+    }
+}

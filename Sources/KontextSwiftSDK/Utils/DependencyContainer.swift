@@ -19,6 +19,9 @@ struct DependencyContainer {
     /// SKOverlay presentation manager.
     let skOverlayManager: SKOverlayManaging
 
+    /// Loader of the WebKit user agent a `/preload` carries.
+    let userAgentLoader: UserAgentLoader
+
     /// Creates a container with production defaults.
     ///
     /// `OMManager` is instantiated per session because it carries
@@ -36,7 +39,8 @@ struct DependencyContainer {
             omManager: OMManager(partner: partner),
             skAdNetworkManager: KontextKitSKAdNetworkAdapter(),
             skStoreProductManager: KontextKitSKStoreProductAdapter(),
-            skOverlayManager: KontextKitSKOverlayAdapter()
+            skOverlayManager: KontextKitSKOverlayAdapter(),
+            userAgentLoader: .shared
         )
     }
 }
