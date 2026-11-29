@@ -1,4 +1,3 @@
-import Foundation
 @testable import KontextSwiftSDK
 import Testing
 
@@ -27,25 +26,25 @@ struct UserAgentLoaderTests {
         deadlines.passAll()
     }
 
-    @Test func waitsUntilTheDeadlineWhenWebKitStalls() async {
+    @Test func waitsUntilTheDeadlineWhenWebKitStalls() async throws {
         let source = FakeUserAgentSource(.stalled)
         let deadlines = FakeDeadlines()
         let loader = makeLoader(source: source, deadlines: deadlines)
         let results = TestCollector<String?>()
 
         startCall(loader, into: results)
-        await waitFor { deadlines.count == 1 }
+        try #require(await waitFor { deadlines.count == 1 })
         #expect(deadlines.durations == [1_000_000_000])
         #expect(results.isEmpty)
 
         deadlines.pass(0)
-        await waitFor { results.count == 1 }
+        try #require(await waitFor { results.count == 1 })
         #expect(results.values == [nil])
 
         source.releaseStalled(with: nil)
     }
 
-    @Test func callsBeforeTheDeadlineShareOneEvaluationAndOneDeadline() async {
+    @Test func callsBeforeTheDeadlineShareOneEvaluationAndOneDeadline() async throws {
         let source = FakeUserAgentSource(.stalled)
         let deadlines = FakeDeadlines()
         let loader = makeLoader(source: source, deadlines: deadlines)
@@ -54,12 +53,12 @@ struct UserAgentLoaderTests {
         startCall(loader, into: results)
         startCall(loader, into: results)
         startCall(loader, into: results)
-        await waitFor { deadlines.count == 1 }
+        try #require(await waitFor { deadlines.count == 1 })
         try? await Task.sleep(nanoseconds: 50_000_000)
         #expect(results.isEmpty)
 
         deadlines.pass(0)
-        await waitFor { results.count == 3 }
+        try #require(await waitFor { results.count == 3 })
 
         #expect(results.values == [nil, nil, nil])
         #expect(source.calls == 1)
@@ -68,19 +67,19 @@ struct UserAgentLoaderTests {
         source.releaseStalled(with: nil)
     }
 
-    @Test func aCallAfterTheDeadlineDoesNotWaitWhileWebKitStillStalls() async {
+    @Test func aCallAfterTheDeadlineDoesNotWaitWhileWebKitStillStalls() async throws {
         let source = FakeUserAgentSource(.stalled)
         let deadlines = FakeDeadlines()
         let loader = makeLoader(source: source, deadlines: deadlines)
         let results = TestCollector<String?>()
 
         startCall(loader, into: results)
-        await waitFor { deadlines.count == 1 }
+        try #require(await waitFor { deadlines.count == 1 })
         deadlines.pass(0)
-        await waitFor { results.count == 1 }
+        try #require(await waitFor { results.count == 1 })
 
         startCall(loader, into: results)
-        await waitFor { results.count == 2 }
+        try #require(await waitFor { results.count == 2 })
 
         #expect(results.values == [nil, nil])
         #expect(source.calls == 1)
@@ -90,20 +89,20 @@ struct UserAgentLoaderTests {
         source.releaseStalled(with: nil)
     }
 
-    @Test func aUserAgentThatArrivesAfterTheDeadlineIsUsedByLaterCalls() async {
+    @Test func aUserAgentThatArrivesAfterTheDeadlineIsUsedByLaterCalls() async throws {
         let source = FakeUserAgentSource(.stalled)
         let deadlines = FakeDeadlines()
         let loader = makeLoader(source: source, deadlines: deadlines)
         let results = TestCollector<String?>()
 
         startCall(loader, into: results)
-        await waitFor { deadlines.count == 1 }
+        try #require(await waitFor { deadlines.count == 1 })
         deadlines.pass(0)
-        await waitFor { results.count == 1 }
+        try #require(await waitFor { results.count == 1 })
         #expect(results.values == [nil])
 
         source.releaseStalled(with: "Mozilla/5.0 (late)")
-        await waitFor { source.finished == 1 }
+        try #require(await waitFor { source.finished == 1 })
 
         #expect(await loader.load() == "Mozilla/5.0 (late)")
         #expect(source.calls == 1)
@@ -134,36 +133,36 @@ struct UserAgentLoaderTests {
         deadlines.passAll()
     }
 
-    @Test func aDeadlineLeftByAnEarlierEvaluationDoesNotEndTheNextOne() async {
+    @Test func aDeadlineLeftByAnEarlierEvaluationDoesNotEndTheNextOne() async throws {
         let source = FakeUserAgentSource(.immediately(nil), .stalled)
         let deadlines = FakeDeadlines()
         let loader = makeLoader(source: source, deadlines: deadlines)
         let results = TestCollector<String?>()
 
         #expect(await loader.load() == nil)
-        await waitFor { deadlines.count == 1 }
+        try #require(await waitFor { deadlines.count == 1 })
         startCall(loader, into: results)
-        await waitFor { deadlines.count == 2 }
+        try #require(await waitFor { deadlines.count == 2 })
 
         deadlines.pass(0)
         try? await Task.sleep(nanoseconds: 50_000_000)
         #expect(results.isEmpty)
 
         deadlines.pass(1)
-        await waitFor { results.count == 1 }
+        try #require(await waitFor { results.count == 1 })
         #expect(results.values == [nil])
 
         source.releaseStalled(with: nil)
     }
 
-    @Test func startLoadingEvaluatesAheadSoTheFirstCallDoesNotWait() async {
+    @Test func startLoadingEvaluatesAheadSoTheFirstCallDoesNotWait() async throws {
         let source = FakeUserAgentSource(.immediately("Mozilla/5.0 (iPhone)"))
         let deadlines = FakeDeadlines()
         let loader = makeLoader(source: source, deadlines: deadlines)
 
         loader.startLoading()
         loader.startLoading()
-        await waitFor { source.finished == 1 }
+        try #require(await waitFor { source.finished == 1 })
 
         #expect(await loader.load() == "Mozilla/5.0 (iPhone)")
         #expect(source.calls == 1)
@@ -171,19 +170,19 @@ struct UserAgentLoaderTests {
         deadlines.passAll()
     }
 
-    @Test func theFirstCallDoesNotWaitWhenTheDeadlinePassedSinceStartLoading() async {
+    @Test func theFirstCallDoesNotWaitWhenTheDeadlinePassedSinceStartLoading() async throws {
         let source = FakeUserAgentSource(.stalled)
         let deadlines = FakeDeadlines()
         let loader = makeLoader(source: source, deadlines: deadlines)
         let results = TestCollector<String?>()
 
         loader.startLoading()
-        await waitFor { deadlines.count == 1 }
+        try #require(await waitFor { deadlines.count == 1 })
         deadlines.pass(0)
         try? await Task.sleep(nanoseconds: 50_000_000)
 
         startCall(loader, into: results)
-        await waitFor { results.count == 1 }
+        try #require(await waitFor { results.count == 1 })
 
         #expect(results.values == [nil])
         #expect(source.calls == 1)
@@ -194,17 +193,21 @@ struct UserAgentLoaderTests {
     }
 }
 
-/// Waits up to `timeoutMs` for `condition`, sampling every millisecond,
-/// so the loader's tasks get their turn on the main actor.
+/// Waits until `condition` holds and returns whether it did. Between
+/// checks it sleeps a millisecond, so the loader's tasks get their turn on
+/// the main actor. The limit is a number of checks, not a time: a CI
+/// runner can stall this process for minutes, and a stalled process makes
+/// no checks, so a stall cannot use the limit up. Call it inside
+/// `#require`, so a test ends where its condition did not come true.
 @MainActor
-private func waitFor(timeoutMs: Int = 5000, _ condition: () -> Bool) async {
-    let deadline = Date().addingTimeInterval(Double(timeoutMs) / 1000)
-    while Date() < deadline {
+private func waitFor(checks: Int = 10_000, _ condition: () -> Bool) async -> Bool {
+    for _ in 0..<checks {
         if condition() {
-            return
+            return true
         }
         try? await Task.sleep(nanoseconds: 1_000_000)
     }
+    return condition()
 }
 
 /// Stands in for the loader's sleep: every deadline waits until the test
@@ -226,6 +229,10 @@ private final class FakeDeadlines {
     }
 
     func pass(_ index: Int) {
+        guard waiting.indices.contains(index) else {
+            Issue.record("deadline \(index) was passed before the loader started it")
+            return
+        }
         waiting[index]?.resume()
         waiting[index] = nil
     }
