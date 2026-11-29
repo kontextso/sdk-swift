@@ -141,11 +141,15 @@ struct PreloadFetchTests {
         )
     }
 
-    private func makeParams(isDisabled: Bool = false) -> PreloadParams {
+    /// The stub answers at once, so the request timeout matters only when
+    /// the CI runner stalls this process. The default is ten minutes: with
+    /// the production 16 s, a stall that long timed the stubbed request
+    /// out and failed a test that never saw its response.
+    private func makeParams(isDisabled: Bool = false, timeout: TimeInterval = 600_000) -> PreloadParams {
         PreloadParams(
             config: makeConfig(),
             sessionId: nil,
-            timeout: 16000,
+            timeout: timeout,
             isDisabled: isDisabled,
             advertisingId: nil,
             vendorId: nil
@@ -488,7 +492,8 @@ struct PreloadFetchTests {
 
         let preload = makePreload()
 
-        let resultTask = Task { await preload.requestAd(params: makeParams(), session: session) }
+        // The production timeout, so an ignored cancel ends on it (below).
+        let resultTask = Task { await preload.requestAd(params: makeParams(timeout: 16000), session: session) }
 
         // Let the request reach URLSession before cancelling; otherwise
         // we'd be testing pre-flight cancellation which is a different path.
