@@ -1,5 +1,13 @@
 # Changelog
 
+## 4.0.3
+
+Fix ad requests that were never sent while WebKit did not answer.
+
+* Before every `/preload` the SDK reads the user agent from a `WKWebView` (`navigator.userAgent`), and it waited for the answer with no time limit. When WebKit was slow or stuck, the request was never sent and the app got no `ad.filled`, `ad.no-fill` or `ad.error` event. The SDK now waits at most 1 second and then sends the request without `network.userAgent`.
+* The limit counts once per read, not once per request: while a read is still unanswered after its second, later requests are sent at once. A user agent that arrives late is used by the requests that follow; a read that ends without one is tried again on the next request.
+* The read starts when `/init` enables the session, so the first request usually does not wait. No public API changes.
+
 ## 4.0.2
 
 Fix a production crash during network-type collection and stop sending `network.type`.
